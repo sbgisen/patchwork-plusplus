@@ -29,11 +29,15 @@ using utils::PointCloud2ToEigen;
 patchwork::Params GroundSegmentationServer::loadPlusplusParamsFromROS() {
   patchwork::Params params;
 
-  params.sensor_height = declare_parameter<double>("sensor_height", params.sensor_height);
-  params.num_iter      = declare_parameter<int>("num_iter", params.num_iter);
-  params.num_lpr       = declare_parameter<int>("num_lpr", params.num_lpr);
-  params.num_min_pts   = declare_parameter<int>("num_min_pts", params.num_min_pts);
-  params.th_seeds      = declare_parameter<double>("th_seeds", params.th_seeds);
+  // sensor_height describes the input frame; the algorithm always runs at the
+  // canonical height (see z_shift_ in the header).
+  const double frame_height = declare_parameter<double>("sensor_height", params.sensor_height);
+  z_shift_                  = kNormalizedSensorHeight - frame_height;
+  params.sensor_height      = kNormalizedSensorHeight;
+  params.num_iter           = declare_parameter<int>("num_iter", params.num_iter);
+  params.num_lpr            = declare_parameter<int>("num_lpr", params.num_lpr);
+  params.num_min_pts        = declare_parameter<int>("num_min_pts", params.num_min_pts);
+  params.th_seeds           = declare_parameter<double>("th_seeds", params.th_seeds);
 
   params.th_dist    = declare_parameter<double>("th_dist", params.th_dist);
   params.th_seeds_v = declare_parameter<double>("th_seeds_v", params.th_seeds_v);
@@ -54,9 +58,13 @@ patchwork::Params GroundSegmentationServer::loadPlusplusParamsFromROS() {
 patchwork::PatchworkParams GroundSegmentationServer::loadClassicParamsFromROS() {
   patchwork::PatchworkParams params;
 
-  params.sensor_height = declare_parameter<double>("sensor_height", params.sensor_height);
-  params.max_range     = declare_parameter<double>("max_range", params.max_range);
-  params.min_range     = declare_parameter<double>("min_range", params.min_range);
+  // sensor_height describes the input frame; the algorithm always runs at the
+  // canonical height (see z_shift_ in the header).
+  const double frame_height = declare_parameter<double>("sensor_height", params.sensor_height);
+  z_shift_                  = kNormalizedSensorHeight - frame_height;
+  params.sensor_height      = kNormalizedSensorHeight;
+  params.max_range          = declare_parameter<double>("max_range", params.max_range);
+  params.min_range          = declare_parameter<double>("min_range", params.min_range);
 
   params.num_iter    = declare_parameter<int>("num_iter", params.num_iter);
   params.num_lpr     = declare_parameter<int>("num_lpr", params.num_lpr);
@@ -134,16 +142,24 @@ GroundSegmentationServer::GroundSegmentationServer(const rclcpp::NodeOptions &op
 
 void GroundSegmentationServer::EstimateGround(
     const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg) {
-  const auto &cloud = patchworkpp_ros::utils::PointCloud2ToEigenMat(msg);
+  Eigen::MatrixX3f cloud = patchworkpp_ros::utils::PointCloud2ToEigenMat(msg);
+
+  // Normalize to the canonical sensor height: the ground plane sits at
+  // z = -kNormalizedSensorHeight regardless of the input frame.
+  cloud.col(2).array() -= static_cast<float>(z_shift_);
 
   // Estimate ground
   std::visit([&](auto &impl) { impl->estimateGround(cloud); }, impl_);
+
+  cloud.col(2).array() += static_cast<float>(z_shift_);
   cloud_publisher_->publish(patchworkpp_ros::utils::EigenMatToPointCloud2(cloud, msg->header));
 
   // Get ground and nonground
   Eigen::MatrixX3f ground    = std::visit([](auto &impl) { return impl->getGround(); }, impl_);
   Eigen::MatrixX3f nonground = std::visit([](auto &impl) { return impl->getNonground(); }, impl_);
-  double time_taken          = std::visit([](auto &impl) { return impl->getTimeTaken(); }, impl_);
+  ground.col(2).array() += static_cast<float>(z_shift_);
+  nonground.col(2).array() += static_cast<float>(z_shift_);
+  double time_taken = std::visit([](auto &impl) { return impl->getTimeTaken(); }, impl_);
   (void)time_taken;  // available for debug logging if needed
   PublishClouds(ground, nonground, msg->header);
 }

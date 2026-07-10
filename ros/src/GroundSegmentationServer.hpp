@@ -46,6 +46,15 @@ class GroundSegmentationServer : public rclcpp::Node {
   ImplVariant impl_;
 
   std::string base_frame_{"base_link"};
+
+  /// The algorithm requires the cloud origin to be well above the ground
+  /// plane, which does not hold when the input frame origin is at ground
+  /// level (e.g. base_link). The wrapper therefore normalizes every input
+  /// cloud to a canonical sensor height: points are shifted by z_shift_ so
+  /// the ground sits at z = -kNormalizedSensorHeight, and the outputs are
+  /// shifted back. sensor_height only describes the input frame.
+  static constexpr double kNormalizedSensorHeight = 1.0;
+  double z_shift_{0.0};
 };
 
 }  // namespace patchworkpp_ros
